@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 load_dotenv()
 
-DB_PATH = Path("payouts.db")
+DB_PATH = Path(os.getenv("DB_PATH", "payouts.db"))
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")  # Optional: increases rate limit from 60 to 5000/hour
 
 app = FastAPI(title="GitHub Verification Service", version="1.0.0")

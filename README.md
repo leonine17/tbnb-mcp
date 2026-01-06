@@ -42,7 +42,7 @@ curl -X POST http://localhost:8080/verify ^
 Expected response:
 ```json
 {
-  "wallet_address": "0x1234",
+  "wallet_address": "0x1234....",
   "verified": true,
   "confidence": 0.75,
   "reason": "All verification checks passed",
@@ -209,3 +209,180 @@ All requests now require `github_username`:
 Rate limiting is enforced per GitHub user ID (not username), preventing users from bypassing limits by changing usernames. The 24-hour cooldown is checked during verification and recorded after successful payout. 
 
 to prevent users from using multiple repos, the verification service will check in the url, the username, the repos, file name, wallet address and commit hash. data stored in SQL is username, commit hash, wallet address and time stamp.
+
+## Docker Deployment
+
+Both services can be containerized and deployed using Docker. This is recommended for production deployments on AWS EC2 or other cloud platforms.
+
+### Prerequisites
+
+- Docker Engine 20.10+ 
+- Docker Compose 2.0+ (optional, for orchestration)
+
+### Quick Start with Docker Compose
+
+1. **Create environment file** (`.env` in project root):
+```env
+# Required for MCP Server
+BSC_RPC_URL=https://data-seed-prebsc-1-s1.bnbchain.org:8545
+TREASURY_PRIVATE_KEY=your_private_key_or_mnemonic_here
+
+# Optional
+GITHUB_TOKEN=ghp_your_token_here  # For higher GitHub API rate limits
+DEFAULT_PAYOUT_AMOUNT=0.3
+PAYOUT_GAS_LIMIT=21000
+```
+
+2. **Build and start services**:
+```bash
+docker-compose up -d
+```
+
+3. **Check service status**:
+```bash
+docker-compose ps
+docker-compose logs -f
+```
+
+4. **Test the services**:
+```bash
+# Test verification service
+curl -X POST http://localhost:8080/verify ^
+  -H "Content-Type: application/json" ^
+  -d "{\"wallet_address\": \"0x1234\", \"github_username\": \"octocat\"}"
+
+# Test MCP server
+curl -X POST http://localhost:8090/requests ^
+  -H "Content-Type: application/json" ^
+  -d "{\"builder_id\": \"user-123\", \"wallet_address\": \"0x1234\", \"github_username\": \"octocat\", \"channel\": \"discord\"}"
+```
+
+### Individual Container Deployment
+
+#### Verification Service
+
+```bash
+cd verification_service
+docker build -t tbnb-verification-service .
+
+# Run with environment variables
+docker run -d \
+  --name verification-service \
+  -p 8080:8080 \
+  -e GITHUB_TOKEN=ghp_your_token_here \
+  -v verification_db:/app/data \
+  tbnb-verification-service
+```
+
+#### MCP Server
+
+```bash
+cd mcp_server
+docker build -t tbnb-mcp-server .
+
+# Run with environment variables
+docker run -d \
+  --name mcp-server \
+  -p 8090:8090 \
+  -e BSC_RPC_URL=https://data-seed-prebsc-1-s1.bnbchain.org:8545 \
+  -e TREASURY_PRIVATE_KEY=your_private_key_or_mnemonic \
+  -e VERIFICATION_SERVICE_URL=http://verification-service:8080/verify \
+  --link verification-service \
+  tbnb-mcp-server
+```
+
+### AWS EC2 Deployment
+
+1. **Launch EC2 instance** (Ubuntu 22.04 LTS recommended)
+
+2. **Install Docker on EC2**:
+```bash
+# Update system
+sudo apt-get update
+
+# Install Docker
+curl -fsSL https://get.docker.com -o get-docker.sh
+sudo sh get-docker.sh
+
+# Add user to docker group (optional)
+sudo usermod -aG docker $USER
+
+# Install Docker Compose
+sudo curl -L "https://github.com/docker/compose/releases/latest/download/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
+sudo chmod +x /usr/local/bin/docker-compose
+```
+
+3. **Clone repository and configure**:
+```bash
+git clone <your-repo-url>
+cd tbnb-mcp
+
+# Create .env file with your secrets
+nano .env
+# Add your BSC_RPC_URL, TREASURY_PRIVATE_KEY, etc.
+```
+
+4. **Start services**:
+```bash
+docker-compose up -d
+```
+
+5. **Configure Security Groups**:
+   - Open ports 8080 (verification service) and 8090 (MCP server) in EC2 Security Group
+   - Or use a reverse proxy (nginx/traefik) for HTTPS
+
+6. **Set up automatic restarts** (systemd service, optional):
+Create `/etc/systemd/system/tbnb-mcp.service`:
+```ini
+[Unit]
+Description=tBNB MCP Services
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/home/ubuntu/tbnb-mcp
+ExecStart=/usr/local/bin/docker-compose up -d
+ExecStop=/usr/local/bin/docker-compose down
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Enable and start:
+```bash
+sudo systemctl enable tbnb-mcp
+sudo systemctl start tbnb-mcp
+```
+
+### Production Considerations
+
+- **Database Persistence**: The verification service database is stored in a Docker volume. For production, consider:
+  - Using AWS RDS for SQLite alternatives
+  - Mounting an EBS volume for persistent storage
+  - Regular database backups
+
+- **Security**:
+  - Never commit `.env` files
+  - Use AWS Secrets Manager or Parameter Store for secrets
+  - Enable HTTPS with a reverse proxy (nginx/traefik)
+  - Restrict Security Group access to specific IPs
+
+- **Monitoring**:
+  - Set up CloudWatch logs: `docker-compose logs -f > /var/log/tbnb-mcp.log`
+  - Monitor container health: `docker-compose ps`
+  - Set up alerts for service failures
+
+- **Scaling**:
+  - For high traffic, use AWS ECS/EKS instead of single EC2
+  - Consider load balancing for verification service
+  - Use managed database service instead of SQLite
+
+### Troubleshooting
+
+- **Check container logs**: `docker-compose logs -f [service-name]`
+- **Restart services**: `docker-compose restart`
+- **Rebuild after code changes**: `docker-compose up -d --build`
+- **Check health endpoints**: `curl http://localhost:8080/health` and `curl http://localhost:8090/health`

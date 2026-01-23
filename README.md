@@ -53,7 +53,9 @@ Expected response:
 ```
 
 ### MCP Server (`mcp_server/`)
-FastAPI orchestration layer that validates wallet requests via the verification service and, when approved, submits an actual tBNB transfer via Web3 (BSC testnet by default).
+MCP (Model Context Protocol) compliant server that validates wallet requests via the verification service and, when approved, submits an actual tBNB transfer via Web3 (BSC testnet by default).
+
+**This server implements the MCP protocol with JSON-RPC 2.0 over HTTP**, enabling agents to discover and execute tools.
 
 #### Configure secrets
 Create `mcp_server/.env` (never commit this) with:
@@ -76,28 +78,191 @@ pip install -r requirements.txt
 uvicorn main:app --reload --port 8090
 ```
 
-Request a payout:
+#### MCP Protocol Endpoints
+
+**1. List Available Tools:**
 ```bash
-curl -X POST http://localhost:8090/requests ^
-  -H "Content-Type: application/json" ^
-  -d "{\"builder_id\": \"user-123\", \"wallet_address\": \"0x1234\", \"channel\": \"discord\"}"
+# JSON-RPC 2.0 format
+curl -X POST http://localhost:8090/mcp/v1/tools \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list"
+  }'
+
+# Or simplified format (returns tools directly)
+curl -X POST http://localhost:8090/mcp/v1/tools \
+  -H "Content-Type: application/json" \
+  -d '{}'
 ```
 
-Expected response (tx hash is real on BSC testnet):
+**2. Call a Tool (MCP Protocol):**
+```bash
+curl -X POST http://localhost:8090/mcp/v1/tools/call \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "issue_tbnb",
+      "arguments": {
+        "github_username": "octocat",
+        "wallet_address": "0x1234567890123456789012345678901234567890",
+        "builder_id": "user-123",
+        "channel": "web"
+      }
+    }
+  }'
+```
+
+**3. Simplified Tool Call (Non-JSON-RPC):**
+```bash
+curl -X POST http://localhost:8090/mcp/v1/tools/call \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "issue_tbnb",
+    "arguments": {
+      "github_username": "octocat",
+      "wallet_address": "0x1234567890123456789012345678901234567890",
+      "channel": "web"
+    }
+  }'
+```
+
+**Expected MCP Response:**
 ```json
 {
-  "request_id": "UUID",
-  "status": "approved",
-  "message": "Disbursement submitted to BSC testnet",
-  "tx_hash": "0x...",
-  "verification": {
-    "wallet_address": "0x1234...",
-    "verified": true,
-    "confidence": 1.0,
-    "reason": "Stubbed verification service"
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\n  \"request_id\": \"uuid\",\n  \"status\": \"approved\",\n  \"message\": \"Disbursement submitted to BSC testnet\",\n  \"tx_hash\": \"0x...\",\n  \"verification\": {...}\n}"
+      }
+    ],
+    "isError": false
   }
 }
 ```
+
+#### Legacy REST Endpoint (Backward Compatibility)
+
+The legacy `/requests` endpoint is still available for backward compatibility:
+
+```bash
+curl -X POST http://localhost:8090/requests \
+  -H "Content-Type: application/json" \
+  -d '{
+    "builder_id": "user-123",
+    "wallet_address": "0x1234",
+    "github_username": "octocat",
+    "channel": "discord"
+  }'
+```
+
+#### Available MCP Tools
+
+**`issue_tbnb`** - Request tBNB payout for a verified GitHub user
+- **Parameters:**
+  - `github_username` (required): GitHub username for verification
+  - `wallet_address` (required): BSC wallet address to receive tBNB
+  - `builder_id` (optional): Builder identifier
+  - `channel` (optional): Support channel (discord, telegram, web)
+- **Returns:** Transaction hash and verification details
+
+#### Testing the MCP Server
+
+**Option 1: Using Python Test Script**
+
+```bash
+cd mcp_server
+
+# Install test dependencies (if not already installed)
+pip install httpx
+
+# Run tests (defaults to http://localhost:8090)
+python test_mcp.py
+
+# Test against remote server
+python test_mcp.py http://your-ec2-ip:8090
+
+# Skip tool call test (faster, only tests endpoints)
+python test_mcp.py http://localhost:8090 --skip-call
+```
+
+**Option 2: Using Shell Script (curl)**
+
+```bash
+cd mcp_server
+
+# Make script executable
+chmod +x test_mcp.sh
+
+# Run tests (defaults to http://localhost:8090)
+./test_mcp.sh
+
+# Test against remote server
+./test_mcp.sh http://your-ec2-ip:8090
+```
+
+**Option 3: Manual Testing with curl**
+
+```bash
+# 1. Health check
+curl http://localhost:8090/health
+
+# 2. List tools
+curl -X POST http://localhost:8090/mcp/v1/tools \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}'
+
+# 3. Call tool (replace with real GitHub username and wallet)
+curl -X POST http://localhost:8090/mcp/v1/tools/call \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "issue_tbnb",
+      "arguments": {
+        "github_username": "your-github-username",
+        "wallet_address": "0xYourWalletAddress"
+      }
+    }
+  }'
+```
+
+**Option 4: Using MCP Testing Platform**
+
+1. **URL:** `http://your-ec2-ip:8090/mcp/v1/tools`
+2. **Headers:** `Content-Type: application/json`
+3. **List Tools Request:**
+   ```json
+   {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "method": "tools/list"
+   }
+   ```
+4. **Call Tool Request:**
+   ```json
+   {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "method": "tools/call",
+     "params": {
+       "name": "issue_tbnb",
+       "arguments": {
+         "github_username": "test-user",
+         "wallet_address": "0x..."
+       }
+     }
+   }
+   ```
 
 ### LangChain Chat Bot (`langchain_bot/`)
 Interactive CLI that role-plays the BNB Support AI. When a builder asks for tBNB, the agent calls the MCP server via a LangChain tool and relays the returned transaction hash.
